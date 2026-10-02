@@ -1,5 +1,17 @@
-# traffic-management
-traffic management system using ai
-this is a simulation software that is used to simulate traffic flow and showcase the number of vehicles passing through each signal,further changes regarding AI can be done with the statistics given from the code.
-the usage of the software and simulation is done through pygame,so installing pygame is a necessity.For running the code go to terminal and type
-python simulation.py
+# Traffic Management Simulation
+
+Two approaches to adaptive traffic signal control, built around a Pygame-based
+four-way intersection simulation.
+
+## Approaches
+
+- **[rule-based/](rule-based/)** — signal green time calculated per lane from
+  vehicle counts weighted by type, with a fairness rule and emergency vehicle
+  preemption. Benchmarked against fixed-timing control.
+- **[reinforcement-learning/](reinforcement-learning/)** — a Q-learning agent
+  that learns which signal to prioritize from traffic data, trained offline
+  on a simplified queueing model. See that folder's README for details and
+  known limitations.
+
+Related publication: *"AI Powered Traffic Management System Using Simulation:
+A Survey"*, JETIR, Vol. 12, Issue 7 — covers both approaches.
