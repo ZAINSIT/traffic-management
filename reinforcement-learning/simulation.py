@@ -419,6 +419,9 @@ def repeat():
         with open("q_table.pkl", "rb") as f:
             agent.q_table = pickle.load(f)
         agent.epsilon = agent.epsilon_min  # mostly exploit the trained policy
+        # Treat loaded values as well-averaged so online updates use the
+        # minimum learning rate instead of overwriting them (alpha = 1/visits).
+        agent.visits = {k: 10**6 for k in agent.q_table}
         print(f"[RL] Loaded pretrained Q-table: {len(agent.q_table)} entries. "
               f"Starting epsilon={agent.epsilon:.3f}")
     except FileNotFoundError:
@@ -456,8 +459,7 @@ def repeat():
         other_waiting = 0
         for i in range(noOfSignals):
             if i != currentGreen:
-                d = directionNumbers[i]
-                other_waiting += len(vehicles[d][1]) + len(vehicles[d][2])
+                other_waiting += waiting_in(directionNumbers[i])
 
         reward = crossed_this_phase - 0.1 * other_waiting
         next_state = get_state()
@@ -481,15 +483,14 @@ def showStats():
             totalVehicles += vehicles[directionNumbers[i]]['crossed']
     print('Total vehicles passed:',totalVehicles)
     print('Total time:',timeElapsed)
+def waiting_in(direction):
+    """Vehicles in this direction that have NOT yet crossed the stop line.
+    v1 counted len(vehicles[direction][lane]), but crossed vehicles are never
+    removed from those lists, so the count only ever grew."""
+    return sum(1 for lane in (1, 2) for v in vehicles[direction][lane] if v.crossed == 0)
 def get_state():
-    """Return a simplified state for RL agent - vehicles waiting at each direction."""
-    state = []
-    for i in range(noOfSignals):
-        direction = directionNumbers[i]
-        # Count actual vehicles waiting in lanes 1 and 2 (lane 0 is unused by generateVehicles)
-        count = len(vehicles[direction][1]) + len(vehicles[direction][2])
-        state.append(min(count, 30))  # Cap raised from 9 to 30 - lanes commonly exceed 9 while waiting
-    return tuple(state)
+    """Bucketed waiting counts per direction - same encoding as train_agent.py."""
+    return bucket_state([waiting_in(directionNumbers[i]) for i in range(noOfSignals)])
 def simTime():
     global timeElapsed, simulationTime
     while(True):
@@ -533,38 +534,9 @@ def generateVehicles():
             direction_number = 3
         Vehicle(lane_number, vehicleTypes[vehicle_type], direction_number, directionNumbers[direction_number], will_turn)
         time.sleep(1)
-class QLearningAgent:
-    def __init__(self, actions):
-        self.q_table = {}
-        self.actions = actions
-        self.alpha = 0.1
-        self.gamma = 0.9
-        self.epsilon = 1.0
-        self.epsilon_decay = 0.95   # was 0.995 - reaches epsilon_min in ~60 phases instead of ~600
-        self.epsilon_min = 0.05
-
-    def get_q(self, state, action):
-        return self.q_table.get((state, action), 0.0)
-
-    def choose_action(self, state):
-        if random.random() < self.epsilon:
-            return random.choice(self.actions)
-        q_values = [self.get_q(state, a) for a in self.actions]
-        max_q = max(q_values)
-        # Break ties RANDOMLY among actions sharing the top value, instead of
-        # always taking the first one. Without this, any unseen state (where
-        # every action defaults to q=0.0) deterministically picks action 0
-        # (TS1) every time, which is exactly the "only one signal goes green"
-        # symptom.
-        best_actions = [a for a, q in zip(self.actions, q_values) if q == max_q]
-        return random.choice(best_actions)
-
-    def learn(self, state, action, reward, next_state):
-        current_q = self.get_q(state, action)
-        max_future_q = max([self.get_q(next_state, a) for a in self.actions])
-        new_q = current_q + self.alpha * (reward + self.gamma * max_future_q - current_q)
-        self.q_table[(state, action)] = new_q
-        self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
+# QLearningAgent and bucket_state live in train_agent.py so the demo and the
+# trainer can never drift apart (they did in v1).
+from train_agent import QLearningAgent, bucket_state  # noqa: E402
 
 class Main:
     global allowedVehicleTypesList

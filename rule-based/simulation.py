@@ -405,21 +405,28 @@ def printStatus():
             else:
                 print("   RED TS",i+1,"-> r:",signals[i].red," y:",signals[i].yellow," g:",signals[i].green)
     print()
+# ---- Rule-based controller: longest queue first ----
+# Same rule as LongestQueue in ../benchmark.py:
+#   1. give green to the direction with the most vehicles waiting
+#   2. green time = ~2 s per waiting vehicle, kept within 10-20 s
+MIN_GREEN, MAX_GREEN = 10, 20
+SECONDS_PER_VEHICLE = 2
+
 def repeat():
     global currentGreen, nextGreen, currentYellow
-
-    agent = QLearningAgent(actions=[0, 1, 2, 3])  # 4 signals
     while True:
-        state = get_state()
-        currentGreen = agent.choose_action(state)
+        counts = [waiting_in(directionNumbers[i]) for i in range(noOfSignals)]
+        currentGreen = max(range(noOfSignals), key=lambda i: counts[i])
+        signals[currentGreen].green = max(MIN_GREEN, min(MAX_GREEN, SECONDS_PER_VEHICLE * counts[currentGreen]))
+        print(f"[RULE] waiting={counts} -> green TS{currentGreen+1} for {signals[currentGreen].green}s")
 
-        # Simulate green time
+        # Green time
         for _ in range(signals[currentGreen].green):
             printStatus()
             updateValues()
             time.sleep(1)
 
-        # Simulate yellow time
+        # Yellow time
         currentYellow = 1
         for _ in range(signals[currentGreen].yellow):
             printStatus()
@@ -427,15 +434,9 @@ def repeat():
             time.sleep(1)
         currentYellow = 0
 
-        # Compute reward (e.g., how many vehicles crossed)
-        reward = vehicles[directionNumbers[currentGreen]]['crossed']
-        next_state = get_state()
-        agent.learn(state, currentGreen, reward, next_state)
-
-        # Reset signals
+        # Reset signal timers for the display
         for i in range(noOfSignals):
             if i == currentGreen:
-                signals[i].green = random.randint(10, 20)
                 signals[i].yellow = defaultYellow
                 signals[i].red = defaultRed
             else:
@@ -450,13 +451,9 @@ def showStats():
             totalVehicles += vehicles[directionNumbers[i]]['crossed']
     print('Total vehicles passed:',totalVehicles)
     print('Total time:',timeElapsed)
-def get_state():
-    """Return a simplified state for RL agent - vehicles waiting at each direction."""
-    state = []
-    for i in range(noOfSignals):
-        count = len(vehicles[directionNumbers[i]])
-        state.append(min(count, 9))  # Cap at 9 to limit state space
-    return tuple(state)
+def waiting_in(direction):
+    """Vehicles in this direction that have not yet crossed the stop line."""
+    return sum(1 for lane in (1, 2) for v in vehicles[direction][lane] if v.crossed == 0)
 def simTime():
     global timeElapsed, simulationTime
     while(True):
@@ -500,33 +497,6 @@ def generateVehicles():
             direction_number = 3
         Vehicle(lane_number, vehicleTypes[vehicle_type], direction_number, directionNumbers[direction_number], will_turn)
         time.sleep(1)
-class QLearningAgent:
-    def __init__(self, actions):
-        self.q_table = {}
-        self.actions = actions
-        self.alpha = 0.1
-        self.gamma = 0.9
-        self.epsilon = 1.0
-        self.epsilon_decay = 0.995
-        self.epsilon_min = 0.05
-
-    def get_q(self, state, action):
-        return self.q_table.get((state, action), 0.0)
-
-    def choose_action(self, state):
-        if random.random() < self.epsilon:
-            return random.choice(self.actions)
-        q_values = [self.get_q(state, a) for a in self.actions]
-        max_q = max(q_values)
-        return self.actions[q_values.index(max_q)]
-
-    def learn(self, state, action, reward, next_state):
-        current_q = self.get_q(state, action)
-        max_future_q = max([self.get_q(next_state, a) for a in self.actions])
-        new_q = current_q + self.alpha * (reward + self.gamma * max_future_q - current_q)
-        self.q_table[(state, action)] = new_q
-        self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
-
 class Main:
     global allowedVehicleTypesList
     i = 0

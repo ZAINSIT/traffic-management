@@ -53,14 +53,44 @@ SECONDS_PER_VEHICLE = {
 GREEN_MIN, GREEN_MAX = 10, 20   # matches randomGreenSignalTimerRange in simulation.py
 YELLOW_TIME = 5                 # matches defaultYellow
 
+# ---- State representation (v2) ----
+# v1 used the raw queue length per direction, capped at 30: 31^4 = 923,521
+# possible states. 8,000 training phases visited ~6,400 of them, about once
+# each, so the learned policy was effectively random (see results/).
+# v2 buckets each queue into 4 levels -> 4^4 = 256 states, small enough to
+# visit every state many times.
+BUCKET_EDGES = (0, 3, 8)        # empty -> 0, 1-3 -> 1, 4-8 -> 2, 9+ -> 3
+
+
+def bucket(count):
+    for level, edge in enumerate(BUCKET_EDGES):
+        if count <= edge:
+            return level
+    return len(BUCKET_EDGES)
+
+
+def bucket_state(counts):
+    """Raw per-direction waiting counts -> bucketed state tuple."""
+    return tuple(bucket(c) for c in counts)
+
 
 class QLearningAgent:
-    """Identical logic to the QLearningAgent in simulation.py."""
+    """Tabular Q-learning.
+
+    v2: the learning rate is 1/(visits to this state-action), floored at
+    ALPHA_MIN, so each Q-value converges to an average of its noisy rewards.
+    v1 used a constant 0.1 with gamma 0.9; with rewards this noisy the
+    actions' values ended up nearly identical (e.g. 26.9 vs 26.7 vs 27.3) and
+    the greedy choice was close to random. gamma is lowered to 0.5 so the
+    immediate effect of a decision is not drowned out by noisy future estimates.
+    """
+    ALPHA_MIN = 0.01
+
     def __init__(self, actions):
         self.q_table = {}
+        self.visits = {}
         self.actions = actions
-        self.alpha = 0.1
-        self.gamma = 0.9
+        self.gamma = 0.5
         self.epsilon = 1.0
         self.epsilon_decay = 0.95
         self.epsilon_min = 0.05
@@ -81,7 +111,10 @@ class QLearningAgent:
     def learn(self, state, action, reward, next_state):
         current_q = self.get_q(state, action)
         max_future_q = max([self.get_q(next_state, a) for a in self.actions])
-        new_q = current_q + self.alpha * (reward + self.gamma * max_future_q - current_q)
+        n = self.visits.get((state, action), 0) + 1
+        self.visits[(state, action)] = n
+        alpha = max(self.ALPHA_MIN, 1.0 / n)
+        new_q = current_q + alpha * (reward + self.gamma * max_future_q - current_q)
         self.q_table[(state, action)] = new_q
         self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
 
@@ -120,12 +153,12 @@ class QueueEnv:
         self.queues = {d: {1: [], 2: []} for d in directionNumbers.values()}
 
     def get_state(self):
-        state = []
-        for i in range(noOfSignals):
-            d = directionNumbers[i]
-            count = len(self.queues[d][1]) + len(self.queues[d][2])
-            state.append(min(count, 30))
-        return tuple(state)
+        return bucket_state([self.waiting_count(i) for i in range(noOfSignals)])
+
+    def run_yellow(self, arrival_prob):
+        """Yellow is lost time: nobody crosses, vehicles keep arriving."""
+        for _ in range(YELLOW_TIME):
+            self.arrive_one_vehicle(arrival_prob)
 
     def waiting_count(self, direction_index):
         d = directionNumbers[direction_index]
@@ -159,30 +192,36 @@ class QueueEnv:
         return crossed
 
 
-def train(num_episodes=400, phases_per_episode=20, seed=42):
-    """Train across many short episodes, each with a randomly chosen traffic
-    density (arrival_prob), and the queue reset to empty at the start of each
-    episode. This exposes the agent to both light traffic (where differentiated,
-    demand-responsive behavior matters) and heavy traffic (where it previously
-    learned the intersection saturates no matter what). Total phases =
-    num_episodes * phases_per_episode (default: 400*20 = 8000)."""
+def train(num_episodes=2000, phases_per_episode=100, seed=42):
+    """Train across many episodes, each with a randomly chosen traffic density
+    (arrival_prob), and the queue reset to empty at the start of each episode.
+    Total phases = num_episodes * phases_per_episode (default 2000*100 = 200,000).
+
+    v2 changes vs v1 (8,000 phases, density 0.25-1.0, epsilon gone in ~60 steps):
+      - densities 0.05-0.45 veh/s: capacity is ~0.39 veh/s, so v1 spent most
+        of its training in hopeless gridlock where no policy helps
+      - epsilon decays linearly to its minimum over the first half of training
+        instead of per-step decay, so the agent explores long enough
+      - yellow lost time after every green, as in the real simulation"""
     random.seed(seed)
     agent = QLearningAgent(actions=[0, 1, 2, 3])
+    total_phases = num_episodes * phases_per_episode
+    explore_phases = total_phases // 2
     phase_count = 0
 
     for episode in range(num_episodes):
         env = QueueEnv()
-        # Randomly pick this episode's traffic density: light (0.25) to the
-        # real simulation's full rate (1.0, which we found saturates the
-        # intersection) - trains the agent to see both regimes.
-        arrival_prob = random.uniform(0.25, 1.0)
+        arrival_prob = random.uniform(0.05, 0.45)
 
         for _ in range(phases_per_episode):
+            agent.epsilon = max(agent.epsilon_min,
+                                1.0 - (1.0 - agent.epsilon_min) * phase_count / explore_phases)
             state = env.get_state()
             action = agent.choose_action(state)
 
             green_seconds = random.randint(GREEN_MIN, GREEN_MAX)
             crossed = env.run_green_phase(action, green_seconds, arrival_prob)
+            env.run_yellow(arrival_prob)
 
             other_waiting = sum(env.waiting_count(i) for i in range(noOfSignals) if i != action)
             reward = crossed - 0.1 * other_waiting
@@ -191,7 +230,7 @@ def train(num_episodes=400, phases_per_episode=20, seed=42):
             agent.learn(state, action, reward, next_state)
             phase_count += 1
 
-        if episode % 25 == 0:
+        if episode % 200 == 0:
             print(f"episode={episode} arrival_prob={arrival_prob:.2f} "
                   f"epsilon={agent.epsilon:.3f} q_table_size={len(agent.q_table)} "
                   f"last_state={state} last_action={action+1} last_reward={reward:.2f}")
@@ -201,7 +240,7 @@ def train(num_episodes=400, phases_per_episode=20, seed=42):
 
 
 if __name__ == "__main__":
-    agent = train(num_episodes=400, phases_per_episode=20)
+    agent = train()
 
     # Save as a plain dict keyed by a string (state,action) so it's portable/picklable
     q_table_serializable = {f"{state}|{action}": q for (state, action), q in agent.q_table.items()}

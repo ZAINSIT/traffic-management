@@ -1,0 +1,3 @@
+__pycache__/
+*.pyc
+reinforcement-learning/q_table.json
