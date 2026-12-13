@@ -6,6 +6,11 @@ traffic with a reproducible benchmark.
 
 ## Results
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="results/wait_vs_load_dark.svg">
+  <img src="results/wait_vs_load_light.svg" width="760" alt="Line chart of average wait per vehicle against arrival rate from 0.10 to 0.35 vehicles per second. At 0.35/s: longest-queue rule 48 s, Q-learning v2 73 s, fixed timer 97 s, Q-learning v1 and random choice about 201 s. Intersection capacity is about 0.39/s.">
+</picture>
+
 Average wait per vehicle in seconds (mean ± std dev over 20 one-hour runs; every
 controller sees identical seeded traffic). Lower is better.
 
@@ -64,6 +69,7 @@ case): [results/benchmark.md](results/benchmark.md).
 pip install pygame                      # only needed for the visual demos
 
 python benchmark.py                     # writes results/benchmark.md and .csv
+python scripts/make_chart.py            # redraws the README chart from the CSV
 
 cd reinforcement-learning
 python train_agent.py                   # retrains q_table.pkl (~3 s)
