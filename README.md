@@ -4,6 +4,8 @@ Adaptive traffic-signal control for a four-way intersection: a fixed timer, a
 simple rule-based controller and a Q-learning agent, compared on the same
 traffic with a reproducible benchmark.
 
+Write-up: [My Q-learning agent was no better than random](https://zainsit.github.io/blog/my-q-learning-agent-was-no-better-than-random/)
+
 ## Results
 
 <picture>
